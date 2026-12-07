@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pack First, CrunchCo holiday baskets</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+  h1 { font-size: 1.6rem; } h2 { font-size: 1.15rem; margin-top: 2rem; }
+  .big { font-size: 2.2rem; font-weight: 700; }
+  .sub { color: #555; }
+  table { border-collapse: collapse; width: 100%; margin-top: .5rem; }
+  th, td { border: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
+  th { background: #f2f2f2; }
+  .bar { height: 12px; background: #d97706; }
+</style>
+</head>
+<body>
+<h1>Pack First</h1>
+<p class="sub">Which lot do I pack first, before it expires? CrunchCo Distribution, Harrisburg PA. Data: local CrunchCo CSVs until SCO is live on the PC.</p>
+
+<h2>Units at risk</h2>
+<p><span class="big" id="risk-units">…</span> units in <span id="risk-lots">…</span> lots expire before 1 Jan 2027.</p>
+<table id="risk-table"><thead><tr><th>Part</th><th>Lots</th><th>Units</th><th>Earliest expiry</th></tr></thead><tbody></tbody></table>
+
+<h2>Packable baskets vs demand</h2>
+<table id="plan-table"><thead><tr><th>Basket</th><th>Demand</th><th>Packable</th><th>Binding part</th><th>At-risk units used</th></tr></thead><tbody></tbody></table>
+
+<h2>Fulfillable open orders</h2>
+<p><span class="big" id="fulfillable">…</span> of <span id="open-orders">…</span> open orders can be packed right now.</p>
+
+<h2>Waste avoided</h2>
+<p><span class="big" id="waste">…</span> units drawn from at-risk lots by packs recorded so far. This counter only moves when a pack is recorded, it is not a projection.</p>
+
+<script>
+async function j(p) { const r = await fetch(p); return r.json(); }
+(async () => {
+  const risk = await j('/lots/at-risk');
+  document.getElementById('risk-units').textContent = risk.total_units.toLocaleString();
+  document.getElementById('risk-lots').textContent = risk.total_lots;
+  document.querySelector('#risk-table tbody').innerHTML = risk.parts.map(p =>
+    `<tr><td>${p.part}</td><td>${p.lots}</td><td>${p.units.toLocaleString()}</td><td>${p.earliest_expiry}</td></tr>`).join('');
+  const plan = await j('/baskets/plan');
+  document.querySelector('#plan-table tbody').innerHTML = plan.baskets.map(b =>
+    `<tr><td>${b.name} (${b.basket})</td><td>${b.demand}</td><td>${b.packable}</td><td>${b.binding_part || '-'}</td><td>${b.at_risk_units_used.toLocaleString()}</td></tr>`).join('');
+  const orders = await j('/orders/fulfillable');
+  document.getElementById('fulfillable').textContent = orders.fulfillable;
+  document.getElementById('open-orders').textContent = orders.open_orders;
+  const waste = await j('/packs/waste');
+  document.getElementById('waste').textContent = waste.waste_avoided_units.toLocaleString();
+})();
+</script>
+</body>
+</html>

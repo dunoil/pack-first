@@ -1,0 +1,238 @@
+"""Pack First core logic: FEFO (first-expiring, first-out) over CrunchCo data.
+
+Data source today: the local CrunchCo CSVs shipped with
+sc-developer-contest-setup (snapshot as of 11 Dec 2026). When SCO CE runs
+on Duan's PC, this loader is replaced by calls to the SCO Data API
+(/api/SC/scdata/v1/); the API surface in app.py does not change.
+
+Anchor numbers, verified independently on 28 Nov 2026 and re-verified
+7 Dec 2026 against the same CSVs (strict "< horizon" semantics, i.e.
+"expiring by 1 Jan" means ExpirationDate strictly before 2027-01-01):
+  - 120 lots, 122,783 units total
+  - 8 lots already expired before the 11 Dec 2026 snapshot
+  - 59 lots / 66,280 units expire before 2027-01-01
+  - 111 lots expire before 2027-01-31
+  - 520 open or partial store orders; demand plan 10,970 baskets
+  - BOM: 39 rows, 8 baskets, zero substitute rows (all Is Alternate = NO)
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+from collections import defaultdict
+from datetime import date, timedelta
+from pathlib import Path
+
+DEFAULT_DATASET_DIR = (
+    Path(__file__).resolve().parent.parent.parent
+    / "research"
+    / "downloads"
+    / "sc-developer-contest-setup"
+    / "dataset"
+)
+
+DEFAULT_AS_OF = date(2026, 12, 7)  # contest build start
+AT_RISK_HORIZON = date(2027, 1, 1)
+SKIP_WITHIN_DAYS = 21  # contest Task 2: skip lots expiring within 3 weeks
+
+
+def _qty(row) -> float:
+    return float(row["Quantity"])
+
+
+def _exp(row) -> date:
+    return date.fromisoformat(row["ExpirationDate"][:10])
+
+
+class Data:
+    """In-memory view of the CrunchCo CSVs."""
+
+    def __init__(self, dataset_dir: str | Path = DEFAULT_DATASET_DIR):
+        self.dir = Path(dataset_dir)
+        self.lots = list(csv.DictReader(open(self.dir / "productInventory.csv")))
+        self.products = {
+            r["ID"]: r for r in csv.DictReader(open(self.dir / "products.csv"))
+        }
+        self.bom = list(csv.DictReader(open(self.dir / "BOM.csv")))
+        self.demand = list(csv.DictReader(open(self.dir / "demandPlan.csv")))
+        self.orders = list(csv.DictReader(open(self.dir / "salesOrders.csv")))
+        self.order_lines = list(
+            csv.DictReader(open(self.dir / "salesOrderLines.csv"))
+        )
+        for lot in self.lots:
+            lot["_qty"] = _qty(lot)
+            lot["_exp"] = _exp(lot)
+
+    # -- lots ------------------------------------------------------------
+    def lots_for_part(self, part_id: str) -> list:
+        return sorted(
+            (lot for lot in self.lots if lot["ProductId"] == part_id),
+            key=lambda lot: lot["_exp"],
+        )
+
+    def next_expiring(self, part_id: str, as_of: date = DEFAULT_AS_OF):
+        """Earliest-expiring usable lot for one part.
+
+        Skips expired lots and lots expiring within 3 weeks of as_of,
+        per the contest's own Task 2 rule.
+        """
+        cutoff = as_of + timedelta(days=SKIP_WITHIN_DAYS)
+        for lot in self.lots_for_part(part_id):
+            if lot["_exp"] >= cutoff:
+                return lot
+        return None
+
+    def at_risk(self, horizon: date = AT_RISK_HORIZON) -> dict:
+        """Lots expiring strictly before horizon, grouped per part."""
+        grouped: dict[str, dict] = {}
+        for lot in self.lots:
+            if lot["_exp"] < horizon:
+                entry = grouped.setdefault(
+                    lot["ProductId"], {"part": lot["ProductId"], "lots": 0,
+                                       "units": 0, "earliest_expiry": None}
+                )
+                entry["lots"] += 1
+                entry["units"] += lot["_qty"]
+                if entry["earliest_expiry"] is None or lot["_exp"] < entry["earliest_expiry"]:
+                    entry["earliest_expiry"] = lot["_exp"]
+        out = []
+        for entry in grouped.values():
+            entry["units"] = int(entry["units"])
+            entry["earliest_expiry"] = entry["earliest_expiry"].isoformat()
+            out.append(entry)
+        return {
+            "horizon": horizon.isoformat(),
+            "total_lots": sum(e["lots"] for e in out),
+            "total_units": sum(e["units"] for e in out),
+            "parts": sorted(out, key=lambda e: -e["units"]),
+        }
+
+    # -- baskets ----------------------------------------------------------
+    def bom_for(self, basket_id: str) -> list:
+        return [r for r in self.bom if r["ProductId"] == basket_id]
+
+    def usable_stock(self, as_of: date = DEFAULT_AS_OF) -> dict[str, float]:
+        """Non-expired units per part as of a date (FEFO pool)."""
+        stock: dict[str, float] = defaultdict(float)
+        for lot in self.lots:
+            if lot["_exp"] >= as_of:
+                stock[lot["ProductId"]] += lot["_qty"]
+        return dict(stock)
+
+    def packable(self, basket_id: str, as_of: date = DEFAULT_AS_OF) -> dict:
+        """How many baskets of one type can be packed FEFO-first.
+
+        Binding part is the part whose stock runs out first. Also reports
+        how many of the units used would come from lots expiring before
+        the at-risk horizon (the waste-avoidance lever).
+        """
+        stock = self.usable_stock(as_of)
+        bom = self.bom_for(basket_id)
+        if not bom:
+            return {"basket": basket_id, "packable": 0, "binding_part": None,
+                    "detail": []}
+        limit = None
+        binding = None
+        detail = []
+        for row in bom:
+            need = float(row["Quantity"])
+            have = stock.get(row["ItemId"], 0.0)
+            can = int(have // need) if need else 0
+            detail.append({"part": row["ItemId"], "per_basket": need,
+                           "stock": int(have), "can_pack": can})
+            if limit is None or can < limit:
+                limit, binding = can, row["ItemId"]
+        # Units drawn from at-risk lots if we pack `limit` baskets FEFO.
+        at_risk_units = 0
+        for row in bom:
+            need = float(row["Quantity"]) * (limit or 0)
+            remaining = need
+            for lot in self.lots_for_part(row["ItemId"]):
+                if remaining <= 0:
+                    break
+                if lot["_exp"] < as_of:
+                    continue
+                take = min(lot["_qty"], remaining)
+                if lot["_exp"] < AT_RISK_HORIZON:
+                    at_risk_units += take
+                remaining -= take
+        return {"basket": basket_id, "packable": limit or 0,
+                "binding_part": binding,
+                "at_risk_units_used": int(at_risk_units), "detail": detail}
+
+    def basket_plan(self, as_of: date = DEFAULT_AS_OF) -> dict:
+        """All 8 baskets: packable quantity vs the demand plan."""
+        demand: dict[str, float] = defaultdict(float)
+        for row in self.demand:
+            demand[row["Product"]] += float(row["Quantity"])
+        baskets = sorted({r["ProductId"] for r in self.bom})
+        plan = []
+        for basket in baskets:
+            p = self.packable(basket, as_of)
+            p["demand"] = int(demand.get(basket, 0))
+            p["name"] = self.products.get(basket, {}).get("Name", basket)
+            plan.append(p)
+        return {"as_of": as_of.isoformat(), "baskets": plan}
+
+    # -- orders ------------------------------------------------------------
+    def fulfillable_orders(self, as_of: date = DEFAULT_AS_OF,
+                           detail_limit: int = 50) -> dict:
+        """Open store orders packable right now from FEFO stock.
+
+        Orders are considered in RequestShipDate order; stock is consumed
+        as orders are fulfilled, so the result is a real plan, not a
+        per-order independent check. Open = Status Open or PartialShip
+        (520 orders in the snapshot).
+        """
+        stock = self.usable_stock(as_of)
+        lines_by_order: dict[str, list] = defaultdict(list)
+        for line in self.order_lines:
+            lines_by_order[line["OrderId"]].append(line)
+        open_orders = [o for o in self.orders if o["Status"] in ("Open", "PartialShip")]
+        open_orders.sort(key=lambda o: o.get("RequestShipDate", ""))
+        fulfillable, detail = [], []
+        for order in open_orders:
+            need: dict[str, float] = defaultdict(float)
+            for line in lines_by_order.get(order["ID"], []):
+                for row in self.bom_for(line["ProductId"]):
+                    need[row["ItemId"]] += float(row["Quantity"]) * float(line["Quantity"])
+            if all(stock.get(part, 0.0) >= qty for part, qty in need.items()):
+                for part, qty in need.items():
+                    stock[part] -= qty
+                fulfillable.append(order["ID"])
+                if len(detail) < detail_limit:
+                    detail.append({"order": order["ID"],
+                                   "customer": order["CustomerId"],
+                                   "value": float(order["OrderValue"]),
+                                   "ship_by": order.get("RequestShipDate", "")})
+        return {"as_of": as_of.isoformat(),
+                "open_orders": len(open_orders),
+                "fulfillable": len(fulfillable),
+                "fulfillable_value": round(
+                    sum(float(o["OrderValue"]) for o in open_orders
+                        if o["ID"] in set(fulfillable)), 2),
+                "detail": detail}
+
+
+class WasteCounter:
+    """Waste-avoided counter: units drawn from at-risk lots by real packs.
+
+    It only moves when Sam records a pack, never a projection. Persisted
+    as JSON next to the app so a restart keeps the count.
+    """
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.total = 0
+        if self.path.exists():
+            try:
+                self.total = int(json.loads(self.path.read_text()).get("waste_avoided_units", 0))
+            except (ValueError, KeyError):
+                self.total = 0
+
+    def record(self, units: int) -> int:
+        self.total += int(units)
+        self.path.write_text(json.dumps({"waste_avoided_units": self.total}))
+        return self.total
