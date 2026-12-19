@@ -13,9 +13,8 @@ Run: PYTHONPATH=~/.local/lib/python3.12/site-packages \
      uvicorn pack_first.app:app --port 8000
 Then open http://127.0.0.1:8000/ for the dashboard.
 
-Data today comes from the local CrunchCo CSVs. SCO wiring (Data API
-/api/SC/scdata/v1/ on Duan's PC) replaces pack_first.data.Data; the
-routes above stay unchanged.
+Data source: SCO Data API when SCO_BASE is set (proven in a GitHub
+Codespace 19 Dec 2026), CrunchCo CSVs otherwise. Same logic either way.
 """
 
 from __future__ import annotations
@@ -28,9 +27,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .data import AT_RISK_HORIZON, DEFAULT_AS_OF, Data, WasteCounter
+from .data import AT_RISK_HORIZON, DEFAULT_AS_OF, WasteCounter, load_data
 
-DATA = Data()
+DATA = load_data()
 WASTE = WasteCounter(Path(__file__).resolve().parent.parent / "waste.json")
 
 app = FastAPI(title="Pack First",
@@ -115,3 +114,38 @@ def dashboard():
 
 app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"),
           name="static")
+
+
+@app.get("/suppliers/kpi")
+def suppliers_kpi():
+    return DATA.supplier_kpi()
+
+
+@app.get("/humidity/status")
+def humidity_status():
+    """Honest humidity coverage.
+
+    The CrunchCo dataset carries no humidity, sensor, or zone fields and
+    has exactly one warehouse, so no reading can be reported without
+    inventing data. This endpoint states the gap, the threshold Sam
+    would act on, and the issue the check raises when a sensor feed is
+    connected through SCO Data Integration.
+    """
+    return {
+        "warehouse": "LOC-WARE-001",
+        "sensor_feed": "none in CrunchCo dataset",
+        "readings": [],
+        "threshold_pct_rh": 65,
+        "action": "raise SCO Issue Management humidity alert when a "
+                  "connected sensor reports above threshold",
+        "note": "No humidity value is fabricated. Connect a sensor feed "
+                "through SCO Data Integration and this endpoint reports it.",
+    }
+
+
+@app.get("/health")
+def health():
+    import os
+    return {"status": "ok",
+            "source": "SCO Data API" if os.environ.get("SCO_BASE") else "CrunchCo CSV",
+            "lots": len(DATA.lots), "orders": len(DATA.orders)}

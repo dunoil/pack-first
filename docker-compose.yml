@@ -1,0 +1,10 @@
+services:
+  pack-first:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Point at the SCO container webserver when running beside SCO.
+      # Leave empty to run on the bundled CrunchCo CSV snapshot.
+      SCO_BASE: "${SCO_BASE:-}"
+      SCO_AUTH: "${SCO_AUTH:-superuser:SYS}"

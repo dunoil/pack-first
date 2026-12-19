@@ -61,6 +61,13 @@ class Data:
         self.order_lines = list(
             csv.DictReader(open(self.dir / "salesOrderLines.csv"))
         )
+        self.suppliers = {r["ID"]: r["Name"] for r in csv.DictReader(open(self.dir / "suppliers.csv"))}
+        self.supply_shipments = [{
+            "supplierId": r["SupplierId"],
+            "actualTimeOfArrival": r["DeliveryDate"],
+            "requestedTimeOfArrival": r["RequestedDeliveryDate"],
+            "committedTimeOfArrival": r["CommittedDeliveryDate"],
+        } for r in csv.DictReader(open(self.dir / "supplyShipments.csv"))]
         for lot in self.lots:
             lot["_qty"] = _qty(lot)
             lot["_exp"] = _exp(lot)
@@ -75,12 +82,14 @@ class Data:
     def next_expiring(self, part_id: str, as_of: date = DEFAULT_AS_OF):
         """Earliest-expiring usable lot for one part.
 
-        Skips expired lots and lots expiring within 3 weeks of as_of,
-        per the contest's own Task 2 rule.
+        Skips expired lots and lots with 21 days or less left at as_of.
+        Strict rule: a lot expiring exactly 21 days after as_of is
+        skipped, matching the strict reading in the field. Ship date
+        is the as_of the caller passes.
         """
         cutoff = as_of + timedelta(days=SKIP_WITHIN_DAYS)
         for lot in self.lots_for_part(part_id):
-            if lot["_exp"] >= cutoff:
+            if lot["_exp"] > cutoff:
                 return lot
         return None
 
@@ -236,3 +245,113 @@ class WasteCounter:
         self.total += int(units)
         self.path.write_text(json.dumps({"waste_avoided_units": self.total}))
         return self.total
+
+
+class ScoData(Data):
+    """Same logic, records read live from SCO Data API instead of CSVs.
+
+    SCO_BASE env selects it, for example http://localhost:52774 inside a
+    Codespace or beside the SCO container. Records are normalized to the
+    CSV shape the logic above already understands, so every number is
+    computed the same way from either source.
+    """
+
+    def __init__(self, base: str | None = None):
+        import base64
+        import urllib.request
+
+        self.base = (base or os.environ.get("SCO_BASE", "")).rstrip("/")
+        self._auth = base64.b64encode(
+            os.environ.get("SCO_AUTH", "superuser:SYS").encode()).decode()
+        self._urllib = urllib.request
+
+        def fetch(obj):
+            out, page = [], 0
+            while True:
+                req = self._urllib.Request(
+                    f"{self.base}/api/SC/scdata/v1/{obj}?pageSize=1000&pageIndex={page}")
+                req.add_header("Authorization", "Basic " + self._auth)
+                with self._urllib.urlopen(req, timeout=60) as r:
+                    batch = json.loads(r.read().decode())
+                out.extend(batch)
+                if len(batch) < 1000:
+                    return out
+                page += 1
+
+        self.lots = [{
+            "id": r["uid"], "ProductId": r.get("productId", ""),
+            "LocationId": r.get("siteLocationId", ""),
+            "Quantity": r.get("quantity", 0),
+            "ExpirationDate": (r.get("expirationDate") or "")[:10],
+        } for r in fetch("productinventories")]
+        self.products = {r["uid"]: {"ID": r["uid"], "Name": r.get("name", r["uid"])}
+                         for r in fetch("products")}
+        self.bom = [{
+            "ProductId": r.get("productId", ""),
+            "ItemId": r.get("componentProductId", ""),
+            "Quantity": r.get("quantity", 0),
+        } for r in fetch("billofmaterials")]
+        self.demand = [{
+            "Product": r.get("productId", ""), "Quantity": r.get("quantity", 0),
+        } for r in fetch("demandplans")]
+        self.orders = [{
+            "ID": r["uid"], "CustomerId": r.get("customerId", ""),
+            "Status": r.get("orderStatus", ""),
+            "OrderValue": r.get("orderValue", 0),
+            "RequestShipDate": (r.get("requestShipDate") or "")[:10],
+        } for r in fetch("salesorders")]
+        self.order_lines = [{
+            "OrderId": r.get("orderId", ""), "ProductId": r.get("productId", ""),
+            "Quantity": r.get("quantity", 0),
+        } for r in fetch("salesorderlines")]
+        self.suppliers = {r["uid"]: r.get("name", r["uid"])
+                          for r in fetch("suppliers")}
+        self.supply_shipments = fetch("supplyshipments")
+        for lot in self.lots:
+            lot["_qty"] = float(lot["Quantity"])
+            lot["_exp"] = date.fromisoformat(lot["ExpirationDate"])
+
+    def supplier_kpi(self) -> dict:
+        """Late rate per supplier, both references stated.
+
+        Requested reference: actual arrival after requestedTimeOfArrival.
+        Committed reference: actual arrival after committedTimeOfArrival.
+        Population: delivered supply shipments only.
+        """
+        per: dict[str, dict] = {}
+        for s in self.supply_shipments:
+            actual = s.get("actualTimeOfArrival")
+            if not actual:
+                continue
+            e = per.setdefault(s.get("supplierId", ""), {
+                "supplier": s.get("supplierId", ""),
+                "name": self.suppliers.get(s.get("supplierId", ""), ""),
+                "delivered": 0, "late_vs_requested": 0,
+                "late_vs_committed": 0})
+            e["delivered"] += 1
+            if s.get("requestedTimeOfArrival") and actual > s["requestedTimeOfArrival"]:
+                e["late_vs_requested"] += 1
+            if s.get("committedTimeOfArrival") and actual > s["committedTimeOfArrival"]:
+                e["late_vs_committed"] += 1
+        out = []
+        for e in per.values():
+            n = e["delivered"] or 1
+            e["late_pct_requested"] = round(100 * e["late_vs_requested"] / n, 1)
+            e["late_pct_committed"] = round(100 * e["late_vs_committed"] / n, 1)
+            out.append(e)
+        total = sum(e["delivered"] for e in out)
+        return {"population": "delivered supply shipments",
+                "delivered": total,
+                "late_vs_requested": sum(e["late_vs_requested"] for e in out),
+                "late_vs_committed": sum(e["late_vs_committed"] for e in out),
+                "suppliers": sorted(out, key=lambda e: -e["late_pct_committed"])}
+
+
+def load_data():
+    """SCO when SCO_BASE is set, CrunchCo CSVs otherwise."""
+    if os.environ.get("SCO_BASE"):
+        return ScoData()
+    return Data()
+
+
+Data.supplier_kpi = ScoData.supplier_kpi

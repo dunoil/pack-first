@@ -16,7 +16,7 @@
 </head>
 <body>
 <h1>Pack First</h1>
-<p class="sub">Which lot do I pack first, before it expires? CrunchCo Distribution, Harrisburg PA. Data: local CrunchCo CSVs until SCO is live on the PC.</p>
+<p class="sub">Which lot do I pack first, before it expires? CrunchCo Distribution, Harrisburg PA. Data source shown by /health: SCO Data API when SCO_BASE is set, CrunchCo CSV snapshot otherwise. Same logic, same numbers.</p>
 
 <h2>Units at risk</h2>
 <p><span class="big" id="risk-units">…</span> units in <span id="risk-lots">…</span> lots expire before 1 Jan 2027.</p>
@@ -27,6 +27,13 @@
 
 <h2>Fulfillable open orders</h2>
 <p><span class="big" id="fulfillable">…</span> of <span id="open-orders">…</span> open orders can be packed right now.</p>
+
+<h2>Supplier lateness, both references</h2>
+<p>Population: delivered supply shipments. Late vs requested date and late vs committed date are different questions, so both are shown.</p>
+<table id="supplier-table"><thead><tr><th>Supplier</th><th>Delivered</th><th>Late vs requested</th><th>Late vs committed</th></tr></thead><tbody></tbody></table>
+
+<h2>Humidity</h2>
+<p id="humidity">Checking sensor feed…</p>
 
 <h2>Waste avoided</h2>
 <p><span class="big" id="waste">…</span> units drawn from at-risk lots by packs recorded so far. This counter only moves when a pack is recorded, it is not a projection.</p>
@@ -45,6 +52,12 @@ async function j(p) { const r = await fetch(p); return r.json(); }
   const orders = await j('/orders/fulfillable');
   document.getElementById('fulfillable').textContent = orders.fulfillable;
   document.getElementById('open-orders').textContent = orders.open_orders;
+  const kpi = await j('/suppliers/kpi');
+  document.querySelector('#supplier-table tbody').innerHTML = kpi.suppliers.map(s =>
+    `<tr><td>${s.name} (${s.supplier})</td><td>${s.delivered}</td><td>${s.late_vs_requested} (${s.late_pct_requested}%)</td><td>${s.late_vs_committed} (${s.late_pct_committed}%)</td></tr>`).join('');
+  const hum = await j('/humidity/status');
+  document.getElementById('humidity').textContent =
+    `${hum.warehouse}: sensor feed ${hum.sensor_feed}. Threshold ${hum.threshold_pct_rh}% RH. ${hum.note}`;
   const waste = await j('/packs/waste');
   document.getElementById('waste').textContent = waste.waste_avoided_units.toLocaleString();
 })();
