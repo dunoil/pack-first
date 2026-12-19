@@ -94,9 +94,11 @@ def post(path, record):
                 method="PUT")
             req.add_header("Authorization", "Basic " + AUTH)
             req.add_header("Content-Type", "application/json")
+            payload = dict(record)
+            payload.setdefault("lineItems", [])
             try:
                 with urllib.request.urlopen(
-                        req, data=json.dumps(record).encode(), timeout=30) as r:
+                        req, data=json.dumps(payload).encode(), timeout=30) as r:
                     return r.status, r.read().decode("utf-8", "replace")[:200]
             except urllib.error.HTTPError as e2:
                 return e2.code, e2.read().decode("utf-8", "replace")[:200]
