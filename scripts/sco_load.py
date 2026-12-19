@@ -71,15 +71,41 @@ def post(path, record):
         return 0, f"{type(e).__name__}: {e}"
 
 
+OBJECT_NAMES = {
+    "locations": "Location", "suppliers": "Supplier", "customers": "Customer",
+    "carriers": "Carrier", "products": "Product",
+    "productinventories": "ProductInventory", "billofmaterials": "BOM",
+    "demandplans": "DemandPlan", "salesorders": "SalesOrder",
+    "salesorderlines": "SalesOrderLine", "purchaseorders": "PurchaseOrder",
+    "supplyshipments": "SupplyShipment",
+}
+
+
+def allowed_fields(path):
+    name = OBJECT_NAMES.get(path)
+    if not name:
+        return None
+    req = urllib.request.Request(BASE + "/api/SC/scmodel/v1/objects/" + name)
+    req.add_header("Authorization", "Basic " + AUTH)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            definition = json.loads(r.read().decode())
+        return {a["name"] for a in definition.get("attributes", [])} | {"uid"}
+    except Exception:
+        return None
+
+
 def load(csv_name, path):
     rows = list(csv.DictReader(open(DATASET / csv_name)))
+    allowed = allowed_fields(path)
     records = []
     for row in rows:
         rec = {}
         for k, v in row.items():
             fv = value(v)
-            if fv is not None:
-                rec[field(k)] = fv
+            fk = field(k)
+            if fv is not None and (allowed is None or fk in allowed):
+                rec[fk] = fv
         records.append(rec)
     ok = fail = 0
     sample = ""
