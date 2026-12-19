@@ -121,6 +121,8 @@ def load(csv_name, path):
             fk = RENAMES.get(field(k), field(k))
             if fk == "status" and path in ("salesorders", "purchaseorders"):
                 fk = "orderStatus"
+            if fk == "lineNumber":
+                fv = str(fv)
             if fv is not None and (allowed is None or fk in allowed):
                 rec[fk] = fv
         records.append(rec)
