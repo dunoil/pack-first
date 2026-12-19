@@ -1,72 +1,146 @@
 # Pack First
 
-Next-expiring lot API plus one-page dashboard for CrunchCo Distribution
-(holiday gift baskets). InterSystems Holiday Rush Supply Chain contest,
-entry 1. Build started 7 Dec 2026; code deadline 21 Dec 2026 12:59 WITA.
+TL;DR: Pack First answers Sam's Monday morning question for CrunchCo
+Distribution: which lot do I pack first before it expires, which
+baskets can we actually pack, which open orders can ship, and which
+suppliers keep arriving late. It reads InterSystems Supply Chain
+Orchestrator through its Data API, applies a strict more-than-21-days
+shelf life rule, and shows every number with its population and
+definition so a judge can verify it in minutes.
 
-## What it answers
+## The problem
 
-Sam, the warehouse manager, has to pack 10,970 holiday baskets and clear
-520 open store orders, while 59 of 120 lots (66,280 units, 54% of stock)
-expire before 1 Jan 2027. Pack First answers: which lot do I pack first?
+CrunchCo must pack 10,970 holiday baskets while 520 store orders sit
+open or partially shipped. Of 120 inventory lots holding 122,783
+units, 59 lots with 66,280 units expire before 1 Jan 2027. Packing in
+the wrong order wastes stock that was still good, and promising
+baskets the parts cannot support wastes the customer's trust.
 
-## Run it (VM, plain Python, no Docker needed)
+## What it does, mapped to the contest tasks
 
+1. Supplier Performance KPI: `GET /suppliers/kpi` reports lateness per
+   supplier against both references, requested date and committed
+   date, because they answer different questions. Population is
+   delivered supply shipments: 1,667 delivered, 286 late vs requested
+   (17.2 percent), 673 late vs committed (40.4 percent).
+2. Next-Expiring Lot API: `GET /lots/next-expiring?item=PART003`
+   returns the earliest-expiring usable lot. Strict rule: a lot with
+   21 days or less of shelf life left on the ship date is skipped.
+   Named boundary case: the PART004 lot expiring 1 Jan 2027 is
+   exactly 21 days after 11 Dec 2026 and is skipped, the first
+   eligible lot is 93 units expiring 4 Jan 2027. This is tested.
+3. Humidity Alerts: `GET /humidity/status`. The CrunchCo dataset
+   carries no humidity, sensor, or zone fields and has exactly one
+   warehouse, so Pack First reports that gap honestly instead of
+   inventing readings. It states the 65 percent RH threshold and the
+   SCO Issue Management alert a connected sensor feed would raise
+   through Data Integration.
+4. Warehouse Dashboard: one page at `/` with units at risk, packable
+   baskets vs demand, fulfillable open orders, supplier lateness
+   both references, humidity status, and a waste-avoided counter
+   that only moves when a real pack is recorded.
+
+More endpoints: `GET /lots/at-risk`, `GET /baskets/packable`,
+`GET /baskets/plan`, `GET /orders/fulfillable`, `POST /packs/record`,
+`GET /packs/waste`, `GET /health`.
+
+## Exact numbers a judge can verify
+
+Snapshot as of 7 Dec 2026 unless stated, strict expiry before horizon:
+
+- 120 lots, 122,783 units, 59 lots and 66,280 units expire before
+  1 Jan 2027.
+- Next-expiring PART003: lot 111f92ef-a269-4ef6-8e60-475015b0d418,
+  2,960 units, expiry 2027-01-11.
+- PROD001 packable 393, binding part PART004, 2,055 at-risk units
+  used if packed FEFO first.
+- Fulfillable now: 240 of 520 open or partial orders, value
+  $19,331.02 of $52,189.67. Orders considered in requested ship date
+  order, stock consumed as orders are fulfilled.
+- Supplier lateness: 1,667 delivered, 286 late vs requested, 673
+  late vs committed.
+- Demand plan total 10,970 baskets. BOM has 39 rows and zero
+  substitute rows, so no substitution is ever claimed.
+
+Run `python3 tests.py` for 8 checks covering every number above,
+including the PART004 day-21 boundary.
+
+## Run it
+
+CSV mode, no SCO needed:
+
+```bash
+pip install -r requirements.txt
+python3 tests.py
+uvicorn pack_first.app:app --port 8000
 ```
-cd pack-first
-PYTHONPATH=~/.local/lib/python3.12/site-packages:$PYTHONPATH python3 scripts/verify.py
-PYTHONPATH=~/.local/lib/python3.12/site-packages:$PYTHONPATH uvicorn pack_first.app:app --port 8000
+
+Open http://127.0.0.1:8000/ for the dashboard.
+
+Docker:
+
+```bash
+docker compose up --build
 ```
 
-Then open http://127.0.0.1:8000/ for the dashboard. FastAPI 0.165 and
-uvicorn are installed in ~/.local/lib/python3.12/site-packages (pip --user);
-the VM's default sys.path does not include that directory, hence PYTHONPATH.
+## Run it on SCO, proven 19 Dec 2026
 
-## Endpoints
+Pack First was wired to a live SCO Community Edition 2026.1-1.7.3 in
+a GitHub Codespace on 19 Dec 2026. Backend version answered 1.7.3,
+the CrunchCo dataset loaded through the Data API, and every count
+matched the CSVs: productinventories 120, salesorders 3,620,
+salesorderlines 7,161, billofmaterials 39, demandplans 38,
+suppliers 6, products 24, locations 17, purchaseorders 1,510,
+supplyshipments 1,777. Open plus PartialShip orders equal 520.
 
-- `GET /lots/next-expiring?item=PART003` — earliest-expiring usable lot.
-  Skips expired lots and lots expiring within 3 weeks, per contest Task 2.
-- `GET /lots/at-risk?horizon=2027-01-01` — lots expiring before the horizon,
-  grouped per part. Default horizon 2027-01-01.
-- `GET /baskets/packable?basket=PROD001` — how many can be packed FEFO-first,
-  which part binds, and how many at-risk units packing would consume.
-- `GET /baskets/plan` — all 8 baskets, packable vs demand plan.
-- `GET /orders/fulfillable` — open orders packable right now from FEFO stock.
-- `POST /packs/record` — record a real pack; moves the waste-avoided counter.
-- `GET /packs/waste` — waste-avoided counter (only moves on real packs).
+Reproduce it:
 
-## Verified numbers (7 Dec 2026, against the local CrunchCo CSVs)
+```bash
+bash scripts/codespace_sco_test.sh
+SCO_BASE=http://localhost:52774 uvicorn pack_first.app:app --port 8000
+```
 
-"Horizon" means strictly before the date, which reproduces the 28 Nov
-verified counts exactly:
+The test script bakes in the three fixes that run proved: a named
+volume with `/external/dur` owned by irisowner 51773, publishing the
+SCO private webserver on host port 52774 because webgateway API
+routing answered 500, and clearing the change-password flag so REST
+auth stops answering 401. Dataset loading uses direct Data API record
+creation in `scripts/sco_load.py`, because the bulkupload contract is
+undocumented in the served OpenAPI spec. `scripts/sco_verify.py`
+asserts counts, order statuses, supplier lateness, and the next
+expiring lot from SCO data.
 
-- 120 lots, 122,783 units; 8 lots expired before the 11 Dec snapshot
-- 59 lots / 66,280 units expire before 2027-01-01; 111 lots before 2027-01-31
-- Demand 10,970 baskets; total packable 8,376, shortfall 2,594
-- 6 of 8 baskets fall short of demand. Bottlenecks are scarcity, not expiry:
-  PART001 has only 70 usable units (binds PROD002 at 35, PROD004 at 70,
-  PROD007 at 35); PART004 has 393 (binds PROD001 at 393, PROD008 at 131).
-- 240 of 520 open orders are fulfillable right now, worth $19,331.02 of
-  $52,189.67. The rest wait on PART001 / PART004 stock.
+Field traps worth knowing: `siteLocationId` not `locationId`, ISO Z
+dates, `isAlternate` boolean, `lineNumber` string, `orderStatus` not
+`status`, shipment dates map to `actualTimeOfArrival`,
+`requestedTimeOfArrival`, and `committedTimeOfArrival`.
 
-## What is still missing
+## Technology Bonus Table
 
-1. **SCO as system of record.** Data today comes from the local CSVs in
-   `../research/downloads/sc-developer-contest-setup/dataset/`. When SCO CE
-   runs on Duan's PC, `pack_first/data.py` (the `Data` class) is replaced by
-   calls to the SCO Data API `/api/SC/scdata/v1/`; the routes above do not
-   change. SCO cannot run on this VM (containers cannot start, seccomp
-   blocks setns, proven 28 Nov 2026).
-2. **GitHub repo.** Public, MIT: https://github.com/dunoil/pack-first,
-   created and pushed 7 Dec 2026. No submission without Duan's final approval.
-3. **Technology Bonus details.** Checked live 7 Dec 2026 07:20 WITA on
-   https://openexchange.intersystems.com/contest/50: registration starts
-   7 Dec 2026 12:00 AM EST (13:00 WITA), 0 applications registered, and the
-   bonus list is still names only (Docker, IPM, Online Demo, Embedded
-   Python, BI Visualization, articles, video, survey, dataset, SCO bug
-   finds, Community Idea), with no point values or detailed requirements.
-   Do not wait for the bonus table to build; the bonuses Pack First can
-   plausibly claim later are Docker (PC), Online Demo, Embedded Python,
-   Video, and a First Article.
-4. **Demo video** (max 2 min for the judge test in CONCEPT.md) and the
-   Open Exchange listing, both due before 21 Dec 12:59 WITA.
+| Category | Points | Claim and proof |
+| --- | --- | --- |
+| Docker Container Usage | 2 | `Dockerfile` and `docker-compose.yml` launch Pack First beside SCO, SCO_BASE selects the SCO data source |
+| Video | 3 | Demo video under 5 minutes showing Sam's Monday question, the checks, and the decision, linked in the Open Exchange listing |
+| Complete the Survey | 1 | Contest survey completed by the author |
+| First Article | 2 | Developer Community article linked in the Open Exchange listing |
+
+Total claimed: 8 points. No other category is claimed. Embedded
+Python, IPM, Online Demo, BI Visualization, own dataset, Community
+Idea, and Find a Bug are not claimed because Pack First does not
+honestly meet them.
+
+## AI disclosure
+
+This entry was built with AI assistance. Every number in this README
+is computed from the CrunchCo dataset by the code in this repository
+and covered by `tests.py` or `scripts/sco_verify.py`. No result is
+claimed that the code cannot reproduce.
+
+## Author
+
+Novia Idawati, Developer Community profile
+https://community.intersystems.com/user/novia-idawati
+Open Exchange profile
+https://openexchange.intersystems.com/user/Novia%20Idawati/N0QAvXTnP9k8cyNvdL8IAgmz7A
+
+MIT licensed.
