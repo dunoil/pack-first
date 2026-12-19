@@ -88,7 +88,7 @@ def post(path, record):
             return r.status, r.read().decode("utf-8", "replace")[:200]
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")[:200]
-        if "Duplicate uid" in body and record.get("uid"):
+        if "already exists" in body or "Duplicate uid" in body and record.get("uid"):
             req = urllib.request.Request(
                 BASE + "/api/SC/scdata/v1/" + path + "/" + str(record["uid"]),
                 method="PUT")
