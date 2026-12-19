@@ -50,6 +50,12 @@ RENAMES = {
     "product": "productId",
     "itemId": "componentProductId", "parentItemId": "parentProductId",
     "unitOfMeasure": "uom", "quantityUOM": "uom", "shipTo": "shipToLocationId",
+    "shipDate": "actualShipDate", "eta": "estimatedTimeOfArrival",
+    "deliveryDate": "actualTimeOfArrival",
+    "requestedDeliveryDate": "requestedTimeOfArrival",
+    "committedDeliveryDate": "committedTimeOfArrival",
+    "originId": "originLocationId", "destinationId": "destinationLocationId",
+    "carrierID": "carrierId",
 }
 
 
@@ -81,7 +87,20 @@ def post(path, record):
         with urllib.request.urlopen(req, data=json.dumps(record).encode(), timeout=30) as r:
             return r.status, r.read().decode("utf-8", "replace")[:200]
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")[:200]
+        body = e.read().decode("utf-8", "replace")[:200]
+        if "Duplicate uid" in body and record.get("uid"):
+            req = urllib.request.Request(
+                BASE + "/api/SC/scdata/v1/" + path + "/" + str(record["uid"]),
+                method="PUT")
+            req.add_header("Authorization", "Basic " + AUTH)
+            req.add_header("Content-Type", "application/json")
+            try:
+                with urllib.request.urlopen(
+                        req, data=json.dumps(record).encode(), timeout=30) as r:
+                    return r.status, r.read().decode("utf-8", "replace")[:200]
+            except urllib.error.HTTPError as e2:
+                return e2.code, e2.read().decode("utf-8", "replace")[:200]
+        return e.code, body
     except Exception as e:
         return 0, f"{type(e).__name__}: {e}"
 

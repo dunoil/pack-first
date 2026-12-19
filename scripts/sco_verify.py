@@ -40,13 +40,13 @@ print(json.dumps({"salesorder_statuses": dict(statuses)}))
 shipments = all_records("supplyshipments")
 late_req = late_com = total = 0
 for s in shipments:
-    delivery = s.get("deliveryDate")
+    delivery = s.get("actualTimeOfArrival")
     if not delivery:
         continue
     total += 1
-    if s.get("requestedDeliveryDate") and delivery > s["requestedDeliveryDate"]:
+    if s.get("requestedTimeOfArrival") and delivery > s["requestedTimeOfArrival"]:
         late_req += 1
-    if s.get("committedDeliveryDate") and delivery > s["committedDeliveryDate"]:
+    if s.get("committedTimeOfArrival") and delivery > s["committedTimeOfArrival"]:
         late_com += 1
 print(json.dumps({"supply_shipments_delivered": total,
                   "late_vs_requested": late_req,
