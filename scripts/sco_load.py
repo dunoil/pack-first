@@ -45,9 +45,24 @@ def field(name):
     return name[0].lower() + name[1:]
 
 
+RENAMES = {
+    "locationId": "siteLocationId", "location": "siteLocationId",
+    "product": "productId",
+    "itemId": "componentProductId", "parentItemId": "parentProductId",
+    "unitOfMeasure": "uom", "quantityUOM": "uom", "shipTo": "shipToLocationId",
+}
+
+
 def value(v):
     if v == "" or v is None:
         return None
+    if v in ("YES", "NO"):
+        return v == "YES"
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$", v)
+    if m:
+        return f"{m.group(1)}T{m.group(2)}Z"
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", v):
+        return v + "T00:00:00Z"
     try:
         return int(v)
     except ValueError:
@@ -103,7 +118,9 @@ def load(csv_name, path):
         rec = {}
         for k, v in row.items():
             fv = value(v)
-            fk = field(k)
+            fk = RENAMES.get(field(k), field(k))
+            if fk == "status" and path in ("salesorders", "purchaseorders"):
+                fk = "orderStatus"
             if fv is not None and (allowed is None or fk in allowed):
                 rec[fk] = fv
         records.append(rec)
