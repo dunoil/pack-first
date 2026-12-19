@@ -144,3 +144,48 @@ Open Exchange profile
 https://openexchange.intersystems.com/user/Novia%20Idawati/N0QAvXTnP9k8cyNvdL8IAgmz7A
 
 MIT licensed.
+
+## Three minute judge guide
+
+1. `pip install -r requirements.txt && python3 tests.py` expect
+   8 of 8 checks passed.
+2. `python3 scripts/receipt.py` expect sha256
+   825f701d0e4749d1dab7313cf351b68d472a53ae38e97bbb42e02f0c80b072b8
+   in CSV mode. In SCO mode with SCO_BASE set the same numbers and
+   hash must come back, because the logic is identical.
+3. `uvicorn pack_first.app:app --port 8000` then open
+   http://127.0.0.1:8000/ and check 66,280 units at risk, 240 of
+   520 fulfillable, supplier late 286 requested and 673 committed.
+4. Optional SCO proof: `bash scripts/codespace_sco_test.sh` boots
+   SCO CE, loads CrunchCo, and asserts every count.
+
+## Definitions, stated once
+
+| Term | Definition used everywhere |
+| --- | --- |
+| Ship date | The as_of date the caller passes, default 7 Dec 2026 |
+| Usable lot | Expiry strictly more than 21 days after ship date |
+| At risk | Expiry strictly before the horizon, default 1 Jan 2027 |
+| Open orders | Status Open or PartialShip, 520 in the snapshot |
+| Fulfillable | Packed in requested ship date order, stock consumed |
+| Supplier late | Actual arrival after the stated reference date |
+| Demand | Demand plan rows only, 10,970 baskets, placed orders separate |
+
+## Criteria to evidence
+
+| Criterion | Evidence in this repo |
+| --- | --- |
+| Complexity | FEFO allocation, basket feasibility, order fulfilment simulation, dual reference supplier KPI, SCO Data API reader |
+| Clarity of Instructions | This README, three minute judge guide, exact expected numbers, receipt hash |
+| Developer Experience | One command Docker, CSV mode with no SCO, tests.py, sco_verify.py |
+| Applicability | Sam's Monday question answered with named lots, binding parts, and ship or wait counts |
+| Usability | One page dashboard, JSON API, honest humidity gap instead of invented readings |
+
+## Limits, honestly
+
+- Humidity has no sensor feed in the dataset, so no reading is
+  reported. The endpoint states the gap and the alert contract.
+- Pack First runs beside SCO and reads its Data API. It does not run
+  Embedded Python inside IRIS and does not claim that bonus.
+- Numbers are a snapshot computation, not a live forecast. The
+  waste counter only counts packs actually recorded.
