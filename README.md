@@ -120,11 +120,12 @@ dates, `isAlternate` boolean, `lineNumber` string, `orderStatus` not
 | Category | Points | Claim and proof |
 | --- | --- | --- |
 | Docker Container Usage | 2 | `Dockerfile` and `docker-compose.yml` launch Pack First beside SCO, SCO_BASE selects the SCO data source |
-| Video | 3 | Demo video under 5 minutes showing Sam's Monday question, the checks, and the decision, linked in the Open Exchange listing |
-| Complete the Survey | 1 | Contest survey completed by the author |
-| First Article | 2 | Developer Community article linked in the Open Exchange listing |
+| Video | 3 | Demo video 2:51 showing Sam's Monday question, the checks, and the decision: https://www.youtube.com/watch?v=IZr6HHPpdw4 |
+| Complete the Survey | 1 | Contest survey pending the author's own answers as of 20 Dec 2026, not yet completed |
+| First Article | 2 | Developer Community article published 20 Dec 2026, on moderation: https://community.intersystems.com/post/pack-first-answering-sams-monday-question-supply-chain-orchestrator |
 
-Total claimed: 8 points. No other category is claimed. Embedded
+Total claimed: 8 points, of which 7 are proven with links above and
+1 (survey) is pending the author's answers. No other category is claimed. Embedded
 Python, IPM, Online Demo, BI Visualization, own dataset, Community
 Idea, and Find a Bug are not claimed because Pack First does not
 honestly meet them.
