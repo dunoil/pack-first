@@ -288,7 +288,7 @@ class ScoData(Data):
                          for r in fetch("products")}
         self.bom = [{
             "ProductId": r.get("productId", ""),
-            "ItemId": r.get("componentProductId", ""),
+            "ItemId": r.get("itemId") or r.get("componentProductId", ""),
             "Quantity": r.get("quantity", 0),
         } for r in fetch("billofmaterials")]
         self.demand = [{
@@ -298,7 +298,7 @@ class ScoData(Data):
             "ID": r["uid"], "CustomerId": r.get("customerId", ""),
             "Status": r.get("orderStatus", ""),
             "OrderValue": r.get("orderValue", 0),
-            "RequestShipDate": (r.get("requestShipDate") or "")[:10],
+            "RequestShipDate": (r.get("requestedShipDate") or r.get("requestShipDate") or "")[:10],
         } for r in fetch("salesorders")]
         self.order_lines = [{
             "OrderId": r.get("orderId", ""), "ProductId": r.get("productId", ""),

@@ -48,7 +48,8 @@ def field(name):
 RENAMES = {
     "locationId": "siteLocationId", "location": "siteLocationId",
     "product": "productId",
-    "itemId": "componentProductId", "parentItemId": "parentProductId",
+    "parentItemId": "parentProductId",
+    "requestShipDate": "requestedShipDate",
     "unitOfMeasure": "uom", "quantityUOM": "uom", "shipTo": "shipToLocationId",
     "shipDate": "actualShipDate", "eta": "estimatedTimeOfArrival",
     "deliveryDate": "actualTimeOfArrival",

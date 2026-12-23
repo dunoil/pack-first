@@ -33,6 +33,19 @@ check("supplier delivered 1667 late 286 requested 673 committed",
 plan = d.basket_plan()
 check("demand plan total 10970",
       sum(b["demand"] for b in plan["baskets"]) == 10970)
+# Moderator regression 23 Dec 2026: SCO field names are itemId and
+# requestedShipDate. The loader must not rename itemId away, and must
+# map RequestShipDate to requestedShipDate.
+import importlib.util, pathlib
+spec = importlib.util.spec_from_file_location(
+    "sco_load", pathlib.Path(__file__).parent / "scripts" / "sco_load.py")
+loader = importlib.util.module_from_spec(spec); spec.loader.exec_module(loader)
+check("loader keeps SCO BOM itemId", "itemId" not in loader.RENAMES)
+check("loader maps RequestShipDate to requestedShipDate",
+      loader.RENAMES.get(loader.field("RequestShipDate")) == "requestedShipDate")
+src = (pathlib.Path(__file__).parent / "pack_first" / "data.py").read_text()
+check("reader uses SCO itemId and requestedShipDate",
+      'r.get("itemId")' in src and 'r.get("requestedShipDate")' in src)
 failed = [n for n, ok in checks if not ok]
 print(f"{len(checks) - len(failed)}/{len(checks)} checks passed")
 raise SystemExit(1 if failed else 0)
