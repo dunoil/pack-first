@@ -20,12 +20,15 @@ lot = d.next_expiring("PART004", date(2026, 12, 11))
 check("PART004 boundary skips day-21 lot, picks 93 exp 2027-01-04",
       int(lot["_qty"]) == 93 and lot["_exp"] == date(2027, 1, 4))
 p = d.packable("PROD001")
-check("PROD001 packable 393 binding PART004",
-      p["packable"] == 393 and p["binding_part"] == "PART004")
+check("PROD001 packable 303 binding PART004",
+      p["packable"] == 303 and p["binding_part"] == "PART004"
+      and p["at_risk_units_used"] == 606)
 f = d.fulfillable_orders()
-check("fulfillable 240 of 520 value 19331.02",
-      f["fulfillable"] == 240 and f["open_orders"] == 520
-      and f["fulfillable_value"] == 19331.02)
+check("fulfillable Open 117 value 8998.12, PartialShip 85 separate",
+      f["fulfillable"] == 117 and f["open_orders"] == 520
+      and f["fulfillable_value"] == 8998.12
+      and f["fulfillable_partialship"] == 85
+      and f["fulfillable_partialship_value"] == 6808.58)
 k = d.supplier_kpi()
 check("supplier delivered 1667 late 286 requested 673 committed",
       k["delivered"] == 1667 and k["late_vs_requested"] == 286
@@ -33,6 +36,21 @@ check("supplier delivered 1667 late 286 requested 673 committed",
 plan = d.basket_plan()
 check("demand plan total 10970",
       sum(b["demand"] for b in plan["baskets"]) == 10970)
+# Moderator round 2 regression: one strict >21 day rule everywhere.
+check("usable pool 61298 units at 7 Dec 2026",
+      sum(d.usable_stock(date(2026, 12, 7)).values()) == 61298)
+agree = True
+for i in range(1, 17):
+    part = f"PART{i:03d}"
+    ne = d.next_expiring(part, date(2026, 12, 7))
+    fefo = next((l for l in d.lots_for_part(part)
+                 if d.is_usable(l, date(2026, 12, 7))), None)
+    if (ne or {}).get("id") != (fefo or {}).get("id"):
+        agree = False
+check("next_expiring first lot equals FEFO first lot, all 16 parts", agree)
+check("basket plan sequential allocation total 748, never over pool",
+      sum(b["allocated"] for b in plan["baskets"]) == 748
+      and all(b["allocated"] <= b["packable"] for b in plan["baskets"]))
 # Moderator regression 23 Dec 2026: SCO field names are itemId and
 # requestedShipDate. The loader must not rename itemId away, and must
 # map RequestShipDate to requestedShipDate.

@@ -23,10 +23,10 @@
 <table id="risk-table"><thead><tr><th>Part</th><th>Lots</th><th>Units</th><th>Earliest expiry</th></tr></thead><tbody></tbody></table>
 
 <h2>Packable baskets vs demand</h2>
-<table id="plan-table"><thead><tr><th>Basket</th><th>Demand</th><th>Packable</th><th>Binding part</th><th>At-risk units used</th></tr></thead><tbody></tbody></table>
+<table id="plan-table"><thead><tr><th>Basket</th><th>Demand</th><th>Packable (independent max)</th><th>Allocated (shared pool)</th><th>Binding part</th><th>At-risk units used</th></tr></thead><tbody></tbody></table>
 
 <h2>Fulfillable open orders</h2>
-<p><span class="big" id="fulfillable">…</span> of <span id="open-orders">…</span> open orders can be packed right now.</p>
+<p><span class="big" id="fulfillable">…</span> of <span id="open-orders">…</span> Open orders can be packed right now. PartialShip orders are reported separately in the API because the dataset carries no shipped quantity per line.</p>
 
 <h2>Supplier lateness, both references</h2>
 <p>Population: delivered supply shipments. Late vs requested date and late vs committed date are different questions, so both are shown.</p>
@@ -48,7 +48,7 @@ async function j(p) { const r = await fetch(p); return r.json(); }
     `<tr><td>${p.part}</td><td>${p.lots}</td><td>${p.units.toLocaleString()}</td><td>${p.earliest_expiry}</td></tr>`).join('');
   const plan = await j('/baskets/plan');
   document.querySelector('#plan-table tbody').innerHTML = plan.baskets.map(b =>
-    `<tr><td>${b.name} (${b.basket})</td><td>${b.demand}</td><td>${b.packable}</td><td>${b.binding_part || '-'}</td><td>${b.at_risk_units_used.toLocaleString()}</td></tr>`).join('');
+    `<tr><td>${b.name} (${b.basket})</td><td>${b.demand}</td><td>${b.packable}</td><td>${b.allocated}</td><td>${b.binding_part || '-'}</td><td>${b.at_risk_units_used.toLocaleString()}</td></tr>`).join('');
   const orders = await j('/orders/fulfillable');
   document.getElementById('fulfillable').textContent = orders.fulfillable;
   document.getElementById('open-orders').textContent = orders.open_orders;

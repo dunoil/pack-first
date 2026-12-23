@@ -52,17 +52,27 @@ Snapshot as of 7 Dec 2026 unless stated, strict expiry before horizon:
   1 Jan 2027.
 - Next-expiring PART003: lot 111f92ef-a269-4ef6-8e60-475015b0d418,
   2,960 units, expiry 2027-01-11.
-- PROD001 packable 393, binding part PART004, 2,055 at-risk units
-  used if packed FEFO first.
-- Fulfillable now: 240 of 520 open or partial orders, value
-  $19,331.02 of $52,189.67. Orders considered in requested ship date
-  order, stock consumed as orders are fulfilled.
+- Usable pool at 7 Dec 2026: 61,298 units. One rule everywhere:
+  expiry strictly more than 21 days after ship date, enforced by a
+  single helper used by next-expiring, basket, and order math.
+- PROD001 packable 303, binding part PART004, 606 at-risk units
+  used if packed FEFO first from the usable pool.
+- Fulfillable now: 117 Open orders, value $8,998.12. PartialShip
+  orders are reported separately, 85 fulfillable worth $6,808.58,
+  because the dataset carries no shipped quantity per line, so
+  charging full PartialShip lines in the headline would overstate.
+  Orders considered in requested ship date order, stock consumed
+  as orders are fulfilled, from the same 61,298 unit pool.
+- Basket plan allocates sequentially against one shared pool,
+  largest demand first: 748 baskets allocated in total. The
+  packable column is the independent maximum per basket, the
+  allocated column is what the shared pool actually gives.
 - Supplier lateness: 1,667 delivered, 286 late vs requested, 673
   late vs committed.
 - Demand plan total 10,970 baskets. BOM has 39 rows and zero
   substitute rows, so no substitution is ever claimed.
 
-Run `python3 tests.py` for 8 checks covering every number above,
+Run `python3 tests.py` for 14 checks covering every number above,
 including the PART004 day-21 boundary.
 
 ## Run it
@@ -148,14 +158,15 @@ MIT licensed.
 ## Three minute judge guide
 
 1. `pip install -r requirements.txt && python3 tests.py` expect
-   8 of 8 checks passed.
+   14 of 14 checks passed.
 2. `python3 scripts/receipt.py` expect sha256
-   825f701d0e4749d1dab7313cf351b68d472a53ae38e97bbb42e02f0c80b072b8
+   7738f32e8c8d7e5f2397f1f99466ee06f276493aabb3b25c825b908d96875de4
    in CSV mode. In SCO mode with SCO_BASE set the same numbers and
    hash must come back, because the logic is identical.
 3. `uvicorn pack_first.app:app --port 8000` then open
-   http://127.0.0.1:8000/ and check 66,280 units at risk, 240 of
-   520 fulfillable, supplier late 286 requested and 673 committed.
+   http://127.0.0.1:8000/ and check 66,280 units at risk, 117 Open
+   orders fulfillable plus 85 PartialShip reported separately,
+   supplier late 286 requested and 673 committed.
 4. Optional SCO proof: `bash scripts/codespace_sco_test.sh` boots
    SCO CE, loads CrunchCo, and asserts every count.
 
@@ -166,8 +177,8 @@ MIT licensed.
 | Ship date | The as_of date the caller passes, default 7 Dec 2026 |
 | Usable lot | Expiry strictly more than 21 days after ship date |
 | At risk | Expiry strictly before the horizon, default 1 Jan 2027 |
-| Open orders | Status Open or PartialShip, 520 in the snapshot |
-| Fulfillable | Packed in requested ship date order, stock consumed |
+| Open orders | Status Open or PartialShip, 520 in the snapshot, reported separately |
+| Fulfillable | Open headline, PartialShip separate, ship date order, stock consumed from usable pool |
 | Supplier late | Actual arrival after the stated reference date |
 | Demand | Demand plan rows only, 10,970 baskets, placed orders separate |
 

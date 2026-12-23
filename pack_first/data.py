@@ -79,6 +79,12 @@ class Data:
             key=lambda lot: lot["_exp"],
         )
 
+    @staticmethod
+    def is_usable(lot, as_of: date) -> bool:
+        """Single shelf-life rule for every calculation: expiry strictly
+        more than 21 days after the ship date (as_of)."""
+        return lot["_exp"] > as_of + timedelta(days=SKIP_WITHIN_DAYS)
+
     def next_expiring(self, part_id: str, as_of: date = DEFAULT_AS_OF):
         """Earliest-expiring usable lot for one part.
 
@@ -87,9 +93,8 @@ class Data:
         skipped, matching the strict reading in the field. Ship date
         is the as_of the caller passes.
         """
-        cutoff = as_of + timedelta(days=SKIP_WITHIN_DAYS)
         for lot in self.lots_for_part(part_id):
-            if lot["_exp"] > cutoff:
+            if self.is_usable(lot, as_of):
                 return lot
         return None
 
@@ -123,21 +128,23 @@ class Data:
         return [r for r in self.bom if r["ProductId"] == basket_id]
 
     def usable_stock(self, as_of: date = DEFAULT_AS_OF) -> dict[str, float]:
-        """Non-expired units per part as of a date (FEFO pool)."""
+        """Usable units per part: same strict >21 day rule as
+        next_expiring, so every calculation draws from one pool."""
         stock: dict[str, float] = defaultdict(float)
         for lot in self.lots:
-            if lot["_exp"] >= as_of:
+            if self.is_usable(lot, as_of):
                 stock[lot["ProductId"]] += lot["_qty"]
         return dict(stock)
 
-    def packable(self, basket_id: str, as_of: date = DEFAULT_AS_OF) -> dict:
+    def packable(self, basket_id: str, as_of: date = DEFAULT_AS_OF, stock=None) -> dict:
         """How many baskets of one type can be packed FEFO-first.
 
         Binding part is the part whose stock runs out first. Also reports
         how many of the units used would come from lots expiring before
         the at-risk horizon (the waste-avoidance lever).
         """
-        stock = self.usable_stock(as_of)
+        if stock is None:
+            stock = self.usable_stock(as_of)
         bom = self.bom_for(basket_id)
         if not bom:
             return {"basket": basket_id, "packable": 0, "binding_part": None,
@@ -161,7 +168,7 @@ class Data:
             for lot in self.lots_for_part(row["ItemId"]):
                 if remaining <= 0:
                     break
-                if lot["_exp"] < as_of:
+                if not self.is_usable(lot, as_of):
                     continue
                 take = min(lot["_qty"], remaining)
                 if lot["_exp"] < AT_RISK_HORIZON:
@@ -176,14 +183,29 @@ class Data:
         demand: dict[str, float] = defaultdict(float)
         for row in self.demand:
             demand[row["Product"]] += float(row["Quantity"])
-        baskets = sorted({r["ProductId"] for r in self.bom})
+        baskets = sorted({r["ProductId"] for r in self.bom},
+                         key=lambda b: -demand.get(b, 0))
+        # Sequential allocation against one shared pool, largest demand
+        # first, stock consumed as baskets are allocated. "packable" is
+        # the independent maximum from the full pool; "allocated" is what
+        # the shared pool actually gives this basket in sequence.
+        remaining = self.usable_stock(as_of)
         plan = []
         for basket in baskets:
             p = self.packable(basket, as_of)
+            alloc = self.packable(basket, as_of, stock=dict(remaining))
+            take = min(alloc["packable"], int(demand.get(basket, 0)))
+            for row in self.bom_for(basket):
+                remaining[row["ItemId"]] = remaining.get(row["ItemId"], 0.0) \
+                    - float(row["Quantity"]) * take
+            p["allocated"] = take
             p["demand"] = int(demand.get(basket, 0))
             p["name"] = self.products.get(basket, {}).get("Name", basket)
             plan.append(p)
-        return {"as_of": as_of.isoformat(), "baskets": plan}
+        plan.sort(key=lambda b: b["basket"])
+        return {"as_of": as_of.isoformat(),
+                "allocation": "sequential, largest demand first, shared pool",
+                "baskets": plan}
 
     # -- orders ------------------------------------------------------------
     def fulfillable_orders(self, as_of: date = DEFAULT_AS_OF,
@@ -202,6 +224,7 @@ class Data:
         open_orders = [o for o in self.orders if o["Status"] in ("Open", "PartialShip")]
         open_orders.sort(key=lambda o: o.get("RequestShipDate", ""))
         fulfillable, detail = [], []
+        by_status = {"Open": [], "PartialShip": []}
         for order in open_orders:
             need: dict[str, float] = defaultdict(float)
             for line in lines_by_order.get(order["ID"], []):
@@ -211,6 +234,7 @@ class Data:
                 for part, qty in need.items():
                     stock[part] -= qty
                 fulfillable.append(order["ID"])
+                by_status[order["Status"]].append(order)
                 if len(detail) < detail_limit:
                     detail.append({"order": order["ID"],
                                    "customer": order["CustomerId"],
@@ -218,10 +242,17 @@ class Data:
                                    "ship_by": order.get("RequestShipDate", "")})
         return {"as_of": as_of.isoformat(),
                 "open_orders": len(open_orders),
-                "fulfillable": len(fulfillable),
+                "fulfillable": len(by_status["Open"]),
+                "fulfillable_open": len(by_status["Open"]),
+                "fulfillable_partialship": len(by_status["PartialShip"]),
+                "partialship_note": ("PartialShip lines carry no shipped "
+                    "quantity in the dataset, so PartialShip is reported "
+                    "separately and excluded from the headline count"),
                 "fulfillable_value": round(
-                    sum(float(o["OrderValue"]) for o in open_orders
-                        if o["ID"] in set(fulfillable)), 2),
+                    sum(float(o["OrderValue"]) for o in by_status["Open"]), 2),
+                "fulfillable_partialship_value": round(
+                    sum(float(o["OrderValue"])
+                        for o in by_status["PartialShip"]), 2),
                 "detail": detail}
 
 
